@@ -1,0 +1,180 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaskStatus {
+  todo
+  in_progress
+  review
+  done
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum OrgRole {
+  org_admin
+  member
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  memberships     OrgMember[]
+  createdProjects Project[]        @relation("ProjectCreator")
+  createdTasks    Task[]           @relation("TaskCreator")
+  taskAssignments TaskAssignment[] @relation("AssignedUser")
+  assignedByTasks TaskAssignment[] @relation("AssignedByUser")
+  comments        Comment[]
+  refreshTokens   RefreshToken[]
+
+  @@map("users")
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  members  OrgMember[]
+  projects Project[]
+
+  @@map("organizations")
+}
+
+model OrgMember {
+  id     String  @id @default(uuid())
+  userId String  @map("user_id")
+  orgId  String  @map("org_id")
+  role   OrgRole @default(member)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  // Index: prevents duplicate memberships and speeds up member lookups
+  @@unique([userId, orgId])
+  // Index: list members of an organization efficiently
+  @@index([orgId])
+  @@map("org_members")
+}
+
+model Project {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  orgId       String    @map("org_id")
+  createdBy   String    @map("created_by")
+  deletedAt   DateTime? @map("deleted_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  creator      User         @relation("ProjectCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  tasks        Task[]
+
+  // Index: multitenant scoping — query projects by organization
+  @@index([orgId])
+  // Index: soft-delete filter — query non-deleted projects
+  @@index([deletedAt])
+  @@map("projects")
+}
+
+model Task {
+  id          String       @id @default(uuid())
+  title       String
+  description String?
+  status      TaskStatus   @default(todo)
+  priority    TaskPriority @default(medium)
+  projectId   String       @map("project_id")
+  createdBy   String       @map("created_by")
+  dueDate     DateTime?    @map("due_date")
+  deletedAt   DateTime?    @map("deleted_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creator     User             @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  assignments TaskAssignment[]
+  comments    Comment[]
+
+  // Index: list tasks per project efficiently
+  @@index([projectId])
+  // Index: filter by status (Dashboard grouping / status filters)
+  @@index([status])
+  // Index: filter by priority
+  @@index([priority])
+  // Index: date range queries (due_before / due_after)
+  @@index([dueDate])
+  // Index: soft-delete filter
+  @@index([deletedAt])
+  @@map("tasks")
+}
+
+model TaskAssignment {
+  id         String   @id @default(uuid())
+  taskId     String   @map("task_id")
+  userId     String   @map("user_id")
+  assignedBy String   @map("assigned_by")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  task         Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  assignedUser User @relation("AssignedUser", fields: [userId], references: [id], onDelete: Cascade)
+  assigner     User @relation("AssignedByUser", fields: [assignedBy], references: [id], onDelete: Cascade)
+
+  // Index: unique constraint prevents duplicate assignment of a user to the same task
+  @@unique([taskId, userId])
+  @@map("task_assignments")
+}
+
+model Comment {
+  id       String @id @default(uuid())
+  content  String
+  taskId   String @map("task_id")
+  authorId String @map("author_id")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  task   Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  // Index: speeds up listing comments for a specific task
+  @@index([taskId])
+  @@map("comments")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique @map("token_hash")
+  userId    String    @map("user_id")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Index: token validation lookups across all devices ("logout all")
+  @@index([userId])
+  @@map("refresh_tokens")
+}

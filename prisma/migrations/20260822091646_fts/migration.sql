@@ -1,0 +1,1 @@
+CREATE INDEX "tasks_fts_idx" ON "tasks" USING GIN (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')));
